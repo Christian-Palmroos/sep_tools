@@ -86,7 +86,7 @@ def print_available_channels(spacecraft_instrument):
         instrument = 'EPT'
     elif spacecraft_instrument == "Solar Orbiter EPT (lvl3)":
         spacecraft = "Solar Orbiter".replace(' ', '_')
-        instrument = "EPT (lvl3)"
+        instrument = "EPT_lvl3"
     elif spacecraft_instrument == 'Solar Orbiter HET':
         spacecraft = 'Solar Orbiter'.replace(' ', '_')
         instrument = 'HET'
@@ -192,7 +192,7 @@ def check_species(species):
 def check_instrument(spacecraft, instrument):
     # Checks whether the instrument has been implemented.
     if spacecraft == "Solar Orbiter":
-        if instrument not in ["EPT", "HET"]:
+        if instrument not in ["EPT", "EPT (lvl3)", "HET"]:
             instrument = None
     elif "STEREO" in spacecraft:
         # IMPLEMENT LET
