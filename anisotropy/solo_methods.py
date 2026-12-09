@@ -9,44 +9,112 @@ from sunpy.coordinates import get_horizons_coord, HeliographicStonyhurst
 from tqdm.auto import tqdm
 from seppy.loader.solo import mag_load
 
+SOLO_EPT_L3_VIEWINGS: dict[str, str] = {"sun": 'S',
+                                        "asun": 'A',
+                                        "north": 'N',
+                                        "south": 'D'}
 
-def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, species, en_channel, bg_start, bg_end, solo_ept_ion_contamination_correction=False, offline=False):
-    data_product = "l2"
-    df_sun_p, df_asun_p, df_north_p, df_south_p, df_sun_e, df_asun_e, df_north_e, df_south_e, energies = epd_load_data(instrument, data_product, startdate, enddate, path, offline=offline)
-    
+def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, species, en_channel, bg_start, bg_end, solo_ept_ion_contamination_correction=False, offline=False, data_product="l2"):
+    # data_product = "l2"
+    if data_product == "l2":
+        df_sun_p, df_asun_p, df_north_p, df_south_p, df_sun_e, df_asun_e, df_north_e, df_south_e, energies = epd_load_data(instrument, data_product, startdate, enddate, path, offline=offline)
+
+    elif data_product == "l3":
+        # The lvl3 data product all comes in one big dataframe
+        df_everything,_, _, energies, metadata = epd_load_data(instrument, data_product, startdate, enddate, path, offline=offline)
+
+        if species == 'p':
+
+            ch_string = "Ions"
+            sp_str = "Ion"
+
+            sun_filter: str = f"Ion_Flux_{SOLO_EPT_L3_VIEWINGS['sun']}"
+            asun_filter: str = f"Ion_Flux_{SOLO_EPT_L3_VIEWINGS['asun']}"
+            north_filter: str = f"Ion_Flux_{SOLO_EPT_L3_VIEWINGS['north']}"
+            south_filter: str = f"Ion_Flux_{SOLO_EPT_L3_VIEWINGS['south']}"
+
+            # These maps erase directional information and rename the columns to match the l2 data structure
+            sun_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+            asun_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+            north_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+            south_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+
+        elif species == 'e':
+
+            ch_string = "Electrons"
+            sp_str = "Electron"
+
+            sun_filter: str = f"Electron_Corrected_Flux_{SOLO_EPT_L3_VIEWINGS['sun']}"
+            asun_filter: str = f"Electron_Corrected_Flux_{SOLO_EPT_L3_VIEWINGS['asun']}"
+            north_filter: str = f"Electron_Corrected_Flux_{SOLO_EPT_L3_VIEWINGS['north']}"
+            south_filter: str = f"Electron_Corrected_Flux_{SOLO_EPT_L3_VIEWINGS['south']}"
+
+            # These maps erase directional infromation AND the word 'Corrected' from the columns names so that
+            # they match the l2 data structure
+            sun_col_name_map: dict[str, str]  = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+            asun_col_name_map: dict[str, str] = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+            north_col_name_map: dict[str, str] = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+            south_col_name_map: dict[str, str] = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+
+        else:
+            raise ValueError(f"Species={species} is not valid for Solar Orbiter / EPT data product. Choose either 'p' or 'e'.")
+
+        # Filter the dataframe for each viewing direction, species and DELTA_EPOCH
+        df_sun: pd.DataFrame = df_everything.filter(regex=f"{sun_filter}|DELTA_EPOCH", axis=1)
+        df_asun: pd.DataFrame = df_everything.filter(regex=f"{asun_filter}|DELTA_EPOCH", axis=1)
+        df_north: pd.DataFrame = df_everything.filter(regex=f"{north_filter}|DELTA_EPOCH", axis=1)
+        df_south: pd.DataFrame = df_everything.filter(regex=f"{south_filter}|DELTA_EPOCH", axis=1)
+
+        # Rename columns to match the l2 data structure:
+        df_sun = df_sun.rename(columns=sun_col_name_map)
+        df_asun = df_asun.rename(columns=asun_col_name_map)
+        df_north = df_north.rename(columns=north_col_name_map)
+        df_south = df_south.rename(columns=south_col_name_map)
+
+        # Even if ion correction was True in the function call, the l3 data product already has the ion contamination 
+        # correction applied, so there is no need to do it again.
+        solo_ept_ion_contamination_correction = False
+
+        t_str = "DELTA_EPOCH"
+
+
+    else:
+        raise ValueError(f"{data_product} is an invalid choice for Solar Orbiter / EPT data product. Choose either 'l2' or 'l3'.")
+
     if solo_ept_ion_contamination_correction:
-        if (instrument == "EPT"):
+        if instrument == "EPT":
             print("Correcting for ion contamination.")
             df_sun_e_orig = df_sun_e.copy()
             df_asun_e_orig = df_asun_e.copy()
             df_south_e_orig = df_south_e.copy()
             df_north_e_orig = df_north_e.copy()
             df_sun_e, df_asun_e, df_north_e, df_south_e = calc_ept_ion_contamination_correction(df_sun_e, df_asun_e, df_north_e, df_south_e, df_sun_p, df_asun_p, df_north_p, df_south_p)
-            
-    if species == "p":
-        df_sun = df_sun_p
-        df_asun = df_asun_p
-        df_north = df_north_p
-        df_south = df_south_p
-        t_str = "DELTA_EPOCH"
-        if instrument == "EPT":
-            ch_string = 'Ions'
-            sp_str = "Ion"
-        elif instrument == "HET":
-            ch_string = "Protons"
-            sp_str = "H"
-    elif species == "e":
-        df_sun = df_sun_e
-        df_asun = df_asun_e
-        df_north = df_north_e
-        df_south = df_south_e
-        ch_string = 'Electrons'
-        sp_str = "Electron"
-        if instrument == "EPT":
-            t_str = "DELTA_EPOCH_1"
-        elif instrument == "HET":
-            t_str = "DELTA_EPOCH_4"
-        
+
+    if data_product == "l2":
+        if species == "p":
+            df_sun = df_sun_p
+            df_asun = df_asun_p
+            df_north = df_north_p
+            df_south = df_south_p
+            t_str = "DELTA_EPOCH"
+            if instrument=="EPT":
+                ch_string = 'Ions'
+                sp_str = "Ion"
+            elif instrument == "HET":
+                ch_string = "Protons"
+                sp_str = "H"
+        elif species == "e":
+            df_sun = df_sun_e
+            df_asun = df_asun_e
+            df_north = df_north_e
+            df_south = df_south_e
+            ch_string = 'Electrons'
+            sp_str = "Electron"
+            if instrument == "EPT":
+                t_str = "DELTA_EPOCH_1"
+            elif instrument == "HET":
+                t_str = "DELTA_EPOCH_4"
+
     en_ch_df = pd.DataFrame(energies[f'{sp_str}_Bins_Text'], columns=['energy'])
     en_ch_df.index.names = ['channel']
     en_ch_df.to_csv(f'anisotropy/channels_Solar_Orbiter_{instrument}_{species}.csv')
